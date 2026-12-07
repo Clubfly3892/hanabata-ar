@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>花畑広場 なりきりARカメラ</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #111;
+    }
+    /* スマホの縦画面いっぱいに表示（アドレスバーの伸縮にも対応） */
+    #deepar-preview {
+      width: 100vw;
+      height: 100dvh;
+    }
+    #ui-container {
+      position: fixed;
+      bottom: 32px;
+      left: 0;
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      z-index: 10;
+    }
+    #capture-btn {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.85);
+      border: 4px solid #fff;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+    }
+    #capture-btn:active {
+      transform: scale(0.92);
+    }
+  </style>
+</head>
+<body>
+  <div id="deepar-preview"></div>
+
+  <div id="ui-container">
+    <button id="capture-btn" aria-label="撮影"></button>
+  </div>
+
+  <script type="module">
+    import * as deepar from 'https://cdn.jsdelivr.net/npm/deepar/js/deepar.esm.js';
+
+    async function init() {
+      try {
+        const previewElement = document.getElementById('deepar-preview');
+
+        const deepAR = await deepar.initialize({
+          licenseKey: '0175509f3f997363c0b4ac62738ae4f68ea4a3593ce0c6a2cecd0de69eab384e53da54d3b740ac05',
+          previewElement: previewElement,
+          effect: './test.deepar'
+        });
+
+        document.getElementById('capture-btn').addEventListener('click', async () => {
+          const imageData = await deepAR.takeScreenshot();
+          const link = document.createElement('a');
+          link.href = imageData;
+          link.download = 'hanabata-ar.png';
+          link.click();
+        });
+      } catch (err) {
+        console.error('AR初期化エラー:', err);
+        alert('カメラの起動に失敗しました。権限とライセンスキーを確認してください。');
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
