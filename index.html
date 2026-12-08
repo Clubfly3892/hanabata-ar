@@ -2,9 +2,13 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>花畑広場 なりきりARカメラ</title>
   <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
     html, body {
       margin: 0;
       padding: 0;
@@ -12,28 +16,105 @@
       height: 100%;
       overflow: hidden;
       background: #111;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
     }
-    /* スマホの縦画面いっぱいに表示（アドレスバーの伸縮にも対応） */
     #deepar-preview {
       width: 100vw;
       height: 100dvh;
     }
+
+    /* 読み込み中・エラー通知のトースト */
+    #status-toast {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      font-size: 13px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      backdrop-filter: blur(6px);
+      z-index: 20;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      white-space: nowrap;
+    }
+    #status-toast.show {
+      opacity: 1;
+    }
+
+    /* 下部UI全体 */
     #ui-container {
       position: fixed;
-      bottom: 32px;
+      bottom: 0;
       left: 0;
       width: 100%;
+      padding: 12px 0 calc(20px + env(safe-area-inset-bottom));
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0));
       display: flex;
-      justify-content: center;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
       z-index: 10;
     }
+
+    /* エフェクト切替バー（横スクロール対応） */
+    #effect-bar {
+      width: 100%;
+      display: flex;
+      gap: 10px;
+      padding: 4px 16px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      justify-content: safe center;
+    }
+    #effect-bar::-webkit-scrollbar {
+      display: none;
+    }
+
+    .effect-btn {
+      flex: 0 0 auto;
+      min-width: 72px;
+      padding: 8px 12px;
+      border-radius: 16px;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      background: rgba(20, 20, 20, 0.55);
+      backdrop-filter: blur(8px);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .effect-btn .icon {
+      font-size: 20px;
+      line-height: 1;
+    }
+    .effect-btn.active {
+      border-color: #ffd166;
+      background: rgba(255, 209, 102, 0.25);
+      transform: translateY(-2px);
+    }
+    .effect-btn:disabled {
+      opacity: 0.5;
+      pointer-events: none;
+    }
+
+    /* シャッターボタン */
     #capture-btn {
       width: 72px;
       height: 72px;
       border-radius: 50%;
-      background: rgba(255, 255, 255, 0.85);
+      background: rgba(255, 255, 255, 0.9);
       border: 4px solid #fff;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
       cursor: pointer;
     }
     #capture-btn:active {
@@ -43,34 +124,130 @@
 </head>
 <body>
   <div id="deepar-preview"></div>
+  <div id="status-toast"></div>
 
   <div id="ui-container">
+    <div id="effect-bar" role="tablist" aria-label="帽子エフェクト切替"></div>
     <button id="capture-btn" aria-label="撮影"></button>
   </div>
 
   <script type="module">
     import * as deepar from 'https://cdn.jsdelivr.net/npm/deepar/js/deepar.esm.js';
 
-    async function init() {
+    // ▼ 1. 自分のDeepARライセンスキーに書き換える
+    const LICENSE_KEY = '6bcb2d651a795cd74e81b32a9a70ba47f93bc3fda30638a04da32a54427625dd9bdd6afff438601b';
+
+    // ▼ 2. GitHubにアップした .deepar ファイルに合わせて編集する
+    //    path を null にすると「エフェクトなし」になる
+    const EFFECTS = [
+      { id: 'none',    label: 'なし',         icon: '🚫', path: null },
+      { id: 'test',    label: 'テスト帽',     icon: '🪖', path: './test.deepar' },
+      { id: 'beret',   label: 'ベレー帽',     icon: '🎨', path: './beret.deepar' },
+      { id: 'tophat',  label: 'シルクハット', icon: '🎩', path: './tophat.deepar' },
+      { id: 'boater',  label: 'カンカン帽',   icon: '👒', path: './boater.deepar' },
+      { id: 'crown',   label: '王冠',         icon: '👑', path: './crown.deepar' }
+    ];
+
+    // 起動時に最初に表示するエフェクトの番号（0は「なし」、1は2番目）
+    const INITIAL_INDEX = 1;
+
+    const previewElement = document.getElementById('deepar-preview');
+    const effectBar = document.getElementById('effect-bar');
+    const captureBtn = document.getElementById('capture-btn');
+    const statusToast = document.getElementById('status-toast');
+
+    let deepAR = null;
+    let currentIndex = INITIAL_INDEX;
+    let isSwitching = false;
+    let toastTimer = null;
+
+    function showToast(message, duration = 1800) {
+      statusToast.textContent = message;
+      statusToast.classList.add('show');
+      clearTimeout(toastTimer);
+      if (duration > 0) {
+        toastTimer = setTimeout(() => statusToast.classList.remove('show'), duration);
+      }
+    }
+
+    function updateButtons(activeIndex, disabled = false) {
+      const buttons = effectBar.querySelectorAll('.effect-btn');
+      buttons.forEach((btn, idx) => {
+        btn.classList.toggle('active', idx === activeIndex);
+        btn.disabled = disabled;
+      });
+    }
+
+    // エフェクト切り替え処理
+    async function selectEffect(index) {
+      if (!deepAR || isSwitching || index === currentIndex) return;
+
+      const target = EFFECTS[index];
+      isSwitching = true;
+      updateButtons(currentIndex, true);
+      showToast(`${target.label} に切替中...`, 0);
+
       try {
-        const previewElement = document.getElementById('deepar-preview');
+        if (target.path === null) {
+          await deepAR.clearEffect();
+        } else {
+          await deepAR.switchEffect(target.path);
+        }
+        currentIndex = index;
+        updateButtons(currentIndex, false);
+        showToast(`${target.label} を適用しました`, 1200);
+      } catch (err) {
+        console.error('エフェクト切替エラー:', err);
+        updateButtons(currentIndex, false);
+        showToast(`${target.path} が見つかりません`, 2500);
+      } finally {
+        isSwitching = false;
+      }
+    }
 
-        const deepAR = await deepar.initialize({
-          licenseKey: '6bcb2d651a795cd74e81b32a9a70ba47f93bc3fda30638a04da32a54427625dd9bdd6afff438601b',
-          previewElement: previewElement,
-          effect: './Vendetta_Mask.deepar'
-        });
+    // ボタンを画面に生成
+    function buildEffectButtons() {
+      EFFECTS.forEach((item, index) => {
+        const btn = document.createElement('button');
+        btn.className = 'effect-btn';
+        btn.type = 'button';
+        btn.innerHTML = `<span class="icon">${item.icon}</span><span>${item.label}</span>`;
+        btn.addEventListener('click', () => selectEffect(index));
+        effectBar.appendChild(btn);
+      });
+      updateButtons(currentIndex, true);
+    }
 
-        document.getElementById('capture-btn').addEventListener('click', async () => {
+    async function init() {
+      buildEffectButtons();
+      showToast('カメラを起動中...', 0);
+
+      try {
+        const initOptions = {
+          licenseKey: LICENSE_KEY,
+          previewElement: previewElement
+        };
+
+        const initialEffect = EFFECTS[INITIAL_INDEX];
+        if (initialEffect && initialEffect.path) {
+          initOptions.effect = initialEffect.path;
+        }
+
+        deepAR = await deepar.initialize(initOptions);
+        updateButtons(currentIndex, false);
+        showToast('準備完了！帽子を選んでみてね', 1500);
+
+        captureBtn.addEventListener('click', async () => {
           const imageData = await deepAR.takeScreenshot();
           const link = document.createElement('a');
           link.href = imageData;
-          link.download = 'hanabata-ar.png';
+          link.download = `hanabata-ar-${Date.now()}.png`;
           link.click();
         });
       } catch (err) {
         console.error('AR初期化エラー:', err);
-        alert('カメラの起動に失敗しました。権限とライセンスキーを確認してください。');
+        showToast('起動に失敗しました', 3000);
+        alert('カメラの起動に失敗しました。ライセンスキーと初期エフェクトのファイル名を確認してください。');
       }
     }
 
